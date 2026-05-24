@@ -1,0 +1,63 @@
+{
+  "name": "nexus",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Minimal Next.js + Prisma + pgvector RAG starter (Nexus): ingest, Gemini embeddings, cosine retrieval, cited chat, optional MCP JSON-RPC.",
+  "keywords": [
+    "rag",
+    "retrieval-augmented-generation",
+    "nextjs",
+    "prisma",
+    "postgresql",
+    "pgvector",
+    "gemini",
+    "google-ai",
+    "semantic-search",
+    "mcp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YOUR_USERNAME/YOUR_REPO.git"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "prisma generate",
+    "db:push": "prisma db push",
+    "db:studio": "prisma studio"
+  },
+  "packageManager": "pnpm@9.15.4",
+  "dependencies": {
+    "@google/generative-ai": "^0.21.0",
+    "@prisma/client": "^5.22.0",
+    "@radix-ui/react-slot": "^1.2.4",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "katex": "^0.17.0",
+    "lucide-react": "^1.16.0",
+    "next": "^14.2.33",
+    "pdf-parse": "^1.1.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "tailwind-merge": "^3.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/pdf-parse": "^1.1.4",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "prisma": "^5.22.0",
+    "tailwindcss": "^3.4.15",
+    "typescript": "^5"
+  }
+}

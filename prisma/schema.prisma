@@ -1,0 +1,44 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Document {
+  id         String   @id @default(cuid())
+  filename   String
+  mimeType   String   @default("application/pdf")
+  sourceType String   @default("pdf") // "pdf" | "image" | "text"
+  charCount  Int      @default(0)
+  ocrUsed    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  chunks     Chunk[]
+}
+
+model Chunk {
+  id         String   @id @default(cuid())
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  content    String
+  chunkIndex Int
+  charStart  Int      @default(0)
+  charEnd    Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  @@index([documentId])
+}
+
+// embedding column is added by /api/init-db as: vector(768)
+// (Prisma doesn't natively support pgvector columns yet)
+
+model InteractionLog {
+  id          String   @id @default(cuid())
+  question    String
+  answer      String
+  citations   Json
+  hallFlag    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
