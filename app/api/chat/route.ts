@@ -10,6 +10,8 @@ export const maxDuration = 60;
 
 const SIMILARITY_THRESHOLD = 0.55;
 const TOP_K = 5;
+/** Oversample so duplicates (e.g. same file ingested twice) do not steal TOP_K slots. */
+const VECTOR_FETCH_LIMIT = TOP_K * 8;
 
 type Row = {
   id: string;
@@ -19,6 +21,26 @@ type Row = {
   filename: string;
   similarity: number;
 };
+
+/**
+ * Nearest-neighbor ORDER BY similarity can return identical logical chunks twice when the same file
+ * was uploaded more than once (separate Document rows, same chunkIndex and filename). Keep the
+ * first-ranked row per (filename + chunkIndex) and per (documentId + chunkIndex) for DB hygiene.
+ */
+function dedupeSimilarityRows(rows: Row[]): Row[] {
+  const seenDocChunk = new Set<string>();
+  const seenLogical = new Set<string>();
+  const out: Row[] = [];
+  for (const r of rows) {
+    const docKey = `${r.documentId}\u0001${r.chunkIndex}`;
+    const logicalKey = `${r.filename.trim().toLowerCase()}\u0001${r.chunkIndex}`;
+    if (seenDocChunk.has(docKey) || seenLogical.has(logicalKey)) continue;
+    seenDocChunk.add(docKey);
+    seenLogical.add(logicalKey);
+    out.push(r);
+  }
+  return out;
+}
 
 function buildLmPrompt(question: string, context: string): string {
   return `You are Nexus, a research assistant constrained to CONTEXT only.
@@ -62,7 +84,7 @@ export async function POST(req: NextRequest) {
             JOIN "Document" d ON d.id = c."documentId"
             WHERE c."documentId" = $2 AND c.embedding IS NOT NULL
             ORDER BY c.embedding <=> $1::vector
-            LIMIT ${TOP_K}
+            LIMIT ${VECTOR_FETCH_LIMIT}
           `,
           vectorLiteral,
           documentId
@@ -75,18 +97,20 @@ export async function POST(req: NextRequest) {
             JOIN "Document" d ON d.id = c."documentId"
             WHERE c.embedding IS NOT NULL
             ORDER BY c.embedding <=> $1::vector
-            LIMIT ${TOP_K}
+            LIMIT ${VECTOR_FETCH_LIMIT}
           `,
           vectorLiteral
         ));
 
-    const relevant = rows.filter((r) => Number(r.similarity) >= SIMILARITY_THRESHOLD);
+    const uniqueRows = dedupeSimilarityRows(rows);
+    let relevant = uniqueRows.filter((r) => Number(r.similarity) >= SIMILARITY_THRESHOLD);
+    relevant = relevant.slice(0, TOP_K);
 
     if (relevant.length === 0) {
       const message =
         "I could not find relevant information in your corpus to answer that question in a grounded way. " +
         "Try rephrasing, upload additional material that covers this topic, or confirm the content lives in indexed documents.";
-      const payload: NexusChatPayloadV1 = emptyPayload(true, rows.length, message);
+      const payload: NexusChatPayloadV1 = emptyPayload(true, uniqueRows.length, message);
 
       await safeLog(question, payload.text, payload.sources, true);
 
@@ -125,7 +149,7 @@ export async function POST(req: NextRequest) {
       markdown: answerMarkdown.trim(),
       sources,
       hallucination_flag: false,
-      retrieved: rows.length,
+      retrieved: relevant.length,
     };
 
     await safeLog(question, payload.text, payload.sources, false);
