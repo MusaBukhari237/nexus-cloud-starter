@@ -32,8 +32,6 @@ type BatchResponse = {
   errors: { filename: string; error: string; status?: number }[];
 };
 
-type SingleError = { batch: false; error: string };
-
 const PIPELINE_STEPS = [
   "Upload",
   "Extract / OCR",
@@ -41,6 +39,37 @@ const PIPELINE_STEPS = [
   "Embed 768-D",
   "pgvector",
 ];
+
+/** Keep one multipart POST under common reverse-proxy limits (nginx default, dev proxies, etc.). */
+const MAX_BATCH_BODY_BYTES = 10 * 1024 * 1024;
+
+type ParsedUploadResponse =
+  | { ok: true; data: unknown }
+  | { ok: false; message: string; status: number };
+
+function parseUploadResponse(text: string, status: number): ParsedUploadResponse {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      status,
+      message:
+        status === 413
+          ? "Payload too large (empty 413 response). Try fewer or smaller files per run, or raise your proxy body limit (e.g. nginx client_max_body_size)."
+          : `Upload failed (HTTP ${status}).`,
+    };
+  }
+  try {
+    return { ok: true, data: JSON.parse(trimmed) as unknown };
+  } catch {
+    const hint =
+      status === 413 || /entity too large|payload too large/i.test(trimmed)
+        ? " The request body was rejected (often a ~4–10MB proxy cap or a combined batch that is too large). Upload in smaller batches or increase the server upload limit."
+        : "";
+    const snippet = trimmed.length > 200 ? `${trimmed.slice(0, 200)}…` : trimmed;
+    return { ok: false, status, message: `${snippet}${hint}` };
+  }
+}
 
 export default function UploadPage() {
   const [files, setFiles] = useState<File[]>([]);
@@ -73,48 +102,119 @@ export default function UploadPage() {
     setSingle(null);
     setBatch(null);
 
-    const formData = new FormData();
-    for (const f of files) formData.append("files", f);
+    const totalBytes = files.reduce((a, f) => a + f.size, 0);
+    const shouldSplitBatch =
+      files.length > 1 &&
+      (totalBytes > MAX_BATCH_BODY_BYTES || files.some((f) => f.size > MAX_BATCH_BODY_BYTES));
 
     try {
-      const res = await fetch("/api/upload", { method: "POST", body: formData });
-      const data = await res.json();
-
-      if (!res.ok) {
-        const msg =
-          (Array.isArray(data?.errors) && data.errors[0]?.error) ||
-          data?.error ||
-          "Upload failed.";
-        setError(String(msg));
-        setStatus("error");
-        return;
-      }
-
-      if (data.batch === true) {
-        setBatch(data as BatchResponse);
-        if (data.summary?.failed === data.summary?.total) {
+      if (!shouldSplitBatch) {
+        const formData = new FormData();
+        for (const f of files) formData.append("files", f);
+        const res = await fetch("/api/upload", { method: "POST", body: formData });
+        const raw = await res.text();
+        const parsed = parseUploadResponse(raw, res.status);
+        if (!parsed.ok) {
+          setError(parsed.message);
           setStatus("error");
-          setError(data.errors?.[0]?.error || "All files failed ingest.");
-        } else {
-          setStatus("done");
+          return;
         }
-        return;
-      }
+        const data = parsed.data as Record<string, unknown>;
+        if (!res.ok) {
+          const msg =
+            (Array.isArray(data?.errors) && (data.errors as { error?: string }[])[0]?.error) ||
+            (typeof data?.error === "string" ? data.error : null) ||
+            "Upload failed.";
+          setError(String(msg));
+          setStatus("error");
+          return;
+        }
 
-      if (data.batch === false && data.success) {
-        setSingle(data as SingleSuccess);
-        setStatus("done");
-        return;
-      }
+        if (data.batch === true) {
+          const br = data as unknown as BatchResponse;
+          setBatch(br);
+          if (br.summary?.failed === br.summary?.total) {
+            setStatus("error");
+            setError(br.errors?.[0]?.error || "All files failed ingest.");
+          } else {
+            setStatus("done");
+          }
+          return;
+        }
 
-      if (data.batch === false && data.error) {
-        setError(data.error);
+        if (data.batch === false && data.success) {
+          setSingle(data as unknown as SingleSuccess);
+          setStatus("done");
+          return;
+        }
+
+        if (data.batch === false && typeof data.error === "string") {
+          setError(data.error);
+          setStatus("error");
+          return;
+        }
+
+        setError("Unexpected upload response.");
         setStatus("error");
         return;
       }
 
-      setError("Unexpected upload response.");
-      setStatus("error");
+      const results: Omit<SingleSuccess, "batch">[] = [];
+      const errors: BatchResponse["errors"] = [];
+
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append("files", f);
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const raw = await res.text();
+        const parsed = parseUploadResponse(raw, res.status);
+        if (!parsed.ok) {
+          errors.push({ filename: f.name, error: parsed.message, status: res.status });
+          continue;
+        }
+        const data = parsed.data as Record<string, unknown>;
+        if (!res.ok) {
+          const msg =
+            (typeof data.error === "string" && data.error) ||
+            `HTTP ${res.status}`;
+          errors.push({ filename: f.name, error: msg, status: res.status });
+          continue;
+        }
+        if (data.batch === false && data.success) {
+          const row = data as unknown as SingleSuccess;
+          results.push({
+            success: true,
+            documentId: row.documentId,
+            filename: row.filename,
+            sourceType: row.sourceType,
+            ocrUsed: row.ocrUsed,
+            charCount: row.charCount,
+            chunksProcessed: row.chunksProcessed,
+          });
+        } else if (data.batch === false && typeof data.error === "string") {
+          errors.push({ filename: f.name, error: data.error, status: res.status });
+        } else {
+          errors.push({ filename: f.name, error: "Unexpected response for this file.", status: res.status });
+        }
+      }
+
+      const batchSummary: BatchResponse = {
+        batch: true,
+        summary: {
+          total: files.length,
+          succeeded: results.length,
+          failed: errors.length,
+        },
+        results,
+        errors,
+      };
+      setBatch(batchSummary);
+      if (errors.length === files.length) {
+        setStatus("error");
+        setError(errors[0]?.error || "All files failed ingest.");
+      } else {
+        setStatus("done");
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Network error.");
       setStatus("error");
