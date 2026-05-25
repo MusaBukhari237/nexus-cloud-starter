@@ -33,7 +33,7 @@ export default function DocumentsPage() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/documents");
+      const res = await fetch("/api/documents", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || "Failed to load.");

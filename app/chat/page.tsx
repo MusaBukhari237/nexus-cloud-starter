@@ -53,15 +53,38 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [docs, setDocs] = useState<DocSummary[]>([]);
+  const [corpLoadError, setCorpLoadError] = useState<string>("");
   const [scopeDocId, setScopeDocId] = useState<string>("");
   const [viewModes, setViewModes] = useState<Record<number, "rich" | "plain">>({});
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/documents")
-      .then((r) => r.json())
-      .then((d) => setDocs(d.documents || []))
-      .catch(() => setDocs([]));
+    let cancelled = false;
+    fetch("/api/documents", { cache: "no-store" })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!r.ok) {
+          setDocs([]);
+          setCorpLoadError(
+            typeof (data as { error?: string }).error === "string"
+              ? (data as { error: string }).error
+              : "Could not load corpus from the server."
+          );
+          return;
+        }
+        setCorpLoadError("");
+        setDocs(Array.isArray(data.documents) ? data.documents : []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDocs([]);
+          setCorpLoadError("Network error loading corpus.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -157,6 +180,9 @@ export default function ChatPage() {
                 <code className="text-[11px]">markdown</code>,{" "}
                 <code className="text-[11px]">sources</code>) plus MCP-compatible strings
               </p>
+              {corpLoadError && (
+                <p className="mt-2 text-xs font-medium text-destructive">{corpLoadError}</p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <select
