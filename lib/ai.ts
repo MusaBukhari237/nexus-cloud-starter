@@ -30,14 +30,14 @@ export const EMBEDDING_DIMENSIONALITY = Number(
 if (/text-embedding-00/i.test(EMBEDDING_MODEL)) {
   console.warn(
     `[nexus] EMBEDDING_MODEL=${EMBEDDING_MODEL} is no longer served on Gemini API Google AI Studio. ` +
-      "Use gemini-embedding-001 (default) or set EMBEDDING_MODEL to a current embed model."
+    "Use gemini-embedding-001 (default) or set EMBEDDING_MODEL to a current embed model."
   );
 }
 
 if (/^gemma-/i.test(process.env.CHAT_MODEL?.trim() || "")) {
   console.warn(
     `[nexus] CHAT_MODEL=${process.env.CHAT_MODEL} often does not support generateContent on Google AI Studio. ` +
-      "Use a gemini-* model from ListModels or the default gemini-2.5-flash."
+    "Use a gemini-* model from ListModels or the default gemini-2.5-flash."
   );
 }
 
